@@ -8,3 +8,8 @@ patchedDependencies:
 
 pnpm:
   minimumReleaseAge: 4320
+
+overrides:
+  # discord.js 14.26.4 と @discordjs/rest 2.6.1 は undici 6.24.1 に固定している。
+  # 6.29.1 で DoS の脆弱性 3 件（high）を修正
+  'undici@>=6.0.0 <6.29.1': 6.29.1
