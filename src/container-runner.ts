@@ -20,6 +20,7 @@ import {
   TIMEZONE,
 } from './config.js';
 import { materializeContainerJson } from './container-config.js';
+import { nativeCredentialEnvArgs, nativeCredentialsEnabled } from './native-credential-proxy.js';
 import { getContainerConfig } from './db/container-configs.js';
 import { updateContainerConfigScalars, updateContainerConfigJson } from './db/container-configs.js';
 import { CONTAINER_RUNTIME_BIN, hostGatewayArgs, readonlyMountArgs, stopContainer } from './container-runtime.js';
@@ -291,6 +292,14 @@ export function buildMounts(
     mounts.push({ hostPath: containerJsonPath, containerPath: '/workspace/agent/container.json', readonly: true });
   }
 
+  // CORE.md — immutable core layer. Nested RO mount on top of the RW group
+  // dir so the agent can read it but never modify it from a chat channel.
+  // Editable only host-side by an admin. Takes precedence over CLAUDE.local.md.
+  const coreMd = path.join(groupDir, 'CORE.md');
+  if (fs.existsSync(coreMd)) {
+    mounts.push({ hostPath: coreMd, containerPath: '/workspace/agent/CORE.md', readonly: true });
+  }
+
   // Composer-managed CLAUDE.md artifacts — nested RO mounts. These are
   // regenerated from the shared base + fragments on every spawn; any
   // agent-side writes would be clobbered, so enforce read-only. Only
@@ -427,6 +436,13 @@ async function buildContainerArgs(
   // Everything NanoClaw-specific is in container.json (read by runner at startup).
   args.push('-e', `TZ=${TIMEZONE}`);
 
+  // Native credential opt-out: inject the Anthropic credential straight from
+  // .env (no-op unless NANOCLAW_NATIVE_CREDENTIALS=true). Pushed here, before
+  // the OneCLI gateway is applied below. When active, the OneCLI block is
+  // skipped so its HTTPS_PROXY + placeholder CLAUDE_CODE_OAUTH_TOKEN never
+  // override the real token injected here.
+  args.push(...nativeCredentialEnvArgs());
+
   // Provider-contributed env vars (e.g. XDG_DATA_HOME, OPENCODE_*, NO_PROXY).
   if (providerContribution.env) {
     for (const [key, value] of Object.entries(providerContribution.env)) {
@@ -469,14 +485,22 @@ async function buildContainerArgs(
   // the gateway, we don't spawn. The caller (router or host-sweep) catches
   // the throw, leaves the inbound message pending, and the next sweep tick
   // retries.
-  if (agentIdentifier) {
-    await onecli.ensureAgent({ name: agentGroup.name, identifier: agentIdentifier });
+  if (nativeCredentialsEnabled()) {
+    // Native .env credentials are active — the Anthropic credential was already
+    // injected above. Skip the OneCLI gateway entirely so its HTTPS_PROXY and
+    // placeholder CLAUDE_CODE_OAUTH_TOKEN don't shadow the real token, and so
+    // container traffic goes straight to api.anthropic.com.
+    log.info('Native credentials active — skipping OneCLI gateway', { containerName });
+  } else {
+    if (agentIdentifier) {
+      await onecli.ensureAgent({ name: agentGroup.name, identifier: agentIdentifier });
+    }
+    const onecliApplied = await onecli.applyContainerConfig(args, { addHostMapping: false, agent: agentIdentifier });
+    if (!onecliApplied) {
+      throw new Error('OneCLI gateway not applied — refusing to spawn container without credentials');
+    }
+    log.info('OneCLI gateway applied', { containerName });
   }
-  const onecliApplied = await onecli.applyContainerConfig(args, { addHostMapping: false, agent: agentIdentifier });
-  if (!onecliApplied) {
-    throw new Error('OneCLI gateway not applied — refusing to spawn container without credentials');
-  }
-  log.info('OneCLI gateway applied', { containerName });
 
   // Override entrypoint: run v2 entry point directly via Bun (no tsc, no stdin).
   args.push('--entrypoint', 'bash');
