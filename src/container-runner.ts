@@ -20,7 +20,7 @@ import {
   TIMEZONE,
 } from './config.js';
 import { materializeContainerJson } from './container-config.js';
-import { nativeCredentialEnvArgs, nativeCredentialsEnabled } from './native-credential-proxy.js';
+import { nativeCredentialEnv, nativeCredentialEnvArgs, nativeCredentialsEnabled } from './native-credential-proxy.js';
 import { getContainerConfig } from './db/container-configs.js';
 import { updateContainerConfigScalars, updateContainerConfigJson } from './db/container-configs.js';
 import { CONTAINER_RUNTIME_BIN, hostGatewayArgs, readonlyMountArgs, stopContainer } from './container-runtime.js';
@@ -164,7 +164,12 @@ async function spawnContainer(session: Session): Promise<void> {
   // immediate kill before the new container touches the file itself.
   fs.rmSync(heartbeatPath(agentGroup.id, session.id), { force: true });
 
-  const container = spawn(CONTAINER_RUNTIME_BIN, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+  // Native credential values travel in the docker client's env, not argv
+  // (args carry only `-e NAME`), so they never show up in `ps`.
+  const container = spawn(CONTAINER_RUNTIME_BIN, args, {
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, ...nativeCredentialEnv() },
+  });
 
   activeContainers.set(session.id, { process: container, containerName });
   markContainerRunning(session.id);
@@ -436,8 +441,9 @@ async function buildContainerArgs(
   // Everything NanoClaw-specific is in container.json (read by runner at startup).
   args.push('-e', `TZ=${TIMEZONE}`);
 
-  // Native credential opt-out: inject the Anthropic credential straight from
-  // .env (no-op unless NANOCLAW_NATIVE_CREDENTIALS=true). Pushed here, before
+  // Native credential opt-out: forward the Anthropic credential from .env by
+  // name (no-op unless NANOCLAW_NATIVE_CREDENTIALS=true); values go via the
+  // spawn env. Pushed here, before
   // the OneCLI gateway is applied below. When active, the OneCLI block is
   // skipped so its HTTPS_PROXY + placeholder CLAUDE_CODE_OAUTH_TOKEN never
   // override the real token injected here.
@@ -490,7 +496,12 @@ async function buildContainerArgs(
     // injected above. Skip the OneCLI gateway entirely so its HTTPS_PROXY and
     // placeholder CLAUDE_CODE_OAUTH_TOKEN don't shadow the real token, and so
     // container traffic goes straight to api.anthropic.com.
-    log.info('Native credentials active — skipping OneCLI gateway', { containerName });
+    log.warn(
+      'Native credentials active — skipping OneCLI gateway; the container can read the real Anthropic credential',
+      {
+        containerName,
+      },
+    );
   } else {
     if (agentIdentifier) {
       await onecli.ensureAgent({ name: agentGroup.name, identifier: agentIdentifier });

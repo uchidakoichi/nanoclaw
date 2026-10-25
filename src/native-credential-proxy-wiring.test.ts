@@ -69,4 +69,21 @@ describe('container-runner.ts wires in nativeCredentialEnvArgs', () => {
     if (fn?.body) visit(fn.body);
     expect(wired).toBe(true);
   });
+
+  it('passes nativeCredentialEnv() to the container spawn env', () => {
+    let wired = false;
+    const visit = (node: ts.Node) => {
+      if (
+        ts.isCallExpression(node) &&
+        ts.isIdentifier(node.expression) &&
+        node.expression.text === 'spawn' &&
+        node.arguments.some((arg) => arg.getText(sf).includes('nativeCredentialEnv()'))
+      ) {
+        wired = true;
+      }
+      if (!wired) ts.forEachChild(node, visit);
+    };
+    visit(sf);
+    expect(wired).toBe(true);
+  });
 });

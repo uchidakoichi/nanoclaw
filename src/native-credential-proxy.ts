@@ -48,12 +48,11 @@ export function nativeCredentialsEnabled(): boolean {
 }
 
 /**
- * Build the Docker `-e` arguments that inject the Anthropic credential from
- * `.env` into the container.
+ * Resolve the Anthropic credential values to hand to the container runtime
+ * through the spawn environment (never through argv, where `ps` shows them).
  *
- * Returns an empty array (no-op) unless the opt-out flag is set, so the
- * single reach-in in core is safe to call unconditionally. Values are read
- * from `.env` via core's `readEnvFile` (which does not pollute the host
+ * Returns an empty object (no-op) unless the opt-out flag is set. Values are
+ * read from `.env` via core's `readEnvFile` (which does not pollute the host
  * process env) and fall back to `process.env` for each variable.
  *
  * At least one of `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, or
@@ -61,18 +60,18 @@ export function nativeCredentialsEnabled(): boolean {
  * spawn a container with native credentials enabled but none supplied mirrors
  * the gateway's "no credentials, no container" stance.
  */
-export function nativeCredentialEnvArgs(): string[] {
-  if (!nativeCredentialsEnabled()) return [];
+export function nativeCredentialEnv(): Record<string, string> {
+  if (!nativeCredentialsEnabled()) return {};
 
   const fromEnvFile = readEnvFile([...NATIVE_CREDENTIAL_VARS]);
   const resolve = (key: string): string | undefined => process.env[key] || fromEnvFile[key];
 
-  const args: string[] = [];
+  const env: Record<string, string> = {};
   let hasCredential = false;
   for (const key of NATIVE_CREDENTIAL_VARS) {
     const value = resolve(key);
     if (!value) continue;
-    args.push('-e', `${key}=${value}`);
+    env[key] = value;
     if (key !== 'ANTHROPIC_BASE_URL') hasCredential = true;
   }
 
@@ -83,5 +82,15 @@ export function nativeCredentialEnvArgs(): string[] {
     );
   }
 
-  return args;
+  return env;
+}
+
+/**
+ * Build the Docker `-e` arguments that forward the credential into the
+ * container. Only variable names go into argv; Docker takes each value from
+ * the client's environment, which the spawn call fills from
+ * `nativeCredentialEnv()`. Empty (no-op) unless the opt-out flag is set.
+ */
+export function nativeCredentialEnvArgs(): string[] {
+  return Object.keys(nativeCredentialEnv()).flatMap((key) => ['-e', key]);
 }

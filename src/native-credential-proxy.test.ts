@@ -4,7 +4,7 @@
  * This is the core-consumption leg: nativeCredentialEnvArgs() reads the
  * credential from `.env` through core's readEnvFile(), so this test drives the
  * real function against a real `.env` on disk (read via the real core helper)
- * and asserts the resulting `-e` injection. If core renames/relocates
+ * and asserts the resulting `-e` names and spawn-env values. If core renames/relocates
  * readEnvFile or changes its parsing, this goes red.
  *
  * readEnvFile resolves `.env` relative to process.cwd(), so each case writes a
@@ -20,6 +20,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   NATIVE_CREDENTIALS_FLAG,
   NATIVE_CREDENTIAL_VARS,
+  nativeCredentialEnv,
   nativeCredentialEnvArgs,
   nativeCredentialsEnabled,
 } from './native-credential-proxy.js';
@@ -54,14 +55,26 @@ describe('native-credential-proxy', () => {
     process.chdir(dir);
     expect(nativeCredentialsEnabled()).toBe(false);
     expect(nativeCredentialEnvArgs()).toEqual([]);
+    expect(nativeCredentialEnv()).toEqual({});
   });
 
-  it('reads an API key from .env and injects it as a container -e arg', () => {
+  it('reads an API key from .env and passes it by name, value only in the spawn env', () => {
     const dir = writeEnv('ANTHROPIC_API_KEY=sk-ant-test123\n');
     process.chdir(dir);
     process.env[NATIVE_CREDENTIALS_FLAG] = 'true';
 
-    expect(nativeCredentialEnvArgs()).toEqual(['-e', 'ANTHROPIC_API_KEY=sk-ant-test123']);
+    expect(nativeCredentialEnvArgs()).toEqual(['-e', 'ANTHROPIC_API_KEY']);
+    expect(nativeCredentialEnv()).toEqual({ ANTHROPIC_API_KEY: 'sk-ant-test123' });
+  });
+
+  it('never puts a credential value into the container argv', () => {
+    const dir = writeEnv('ANTHROPIC_API_KEY=sk-ant-secret\nCLAUDE_CODE_OAUTH_TOKEN=oauth-secret\n');
+    process.chdir(dir);
+    process.env[NATIVE_CREDENTIALS_FLAG] = 'true';
+
+    const argv = nativeCredentialEnvArgs().join(' ');
+    expect(argv).not.toContain('sk-ant-secret');
+    expect(argv).not.toContain('oauth-secret');
   });
 
   it('reads an OAuth token from .env and forwards an optional base URL', () => {
@@ -69,12 +82,11 @@ describe('native-credential-proxy', () => {
     process.chdir(dir);
     process.env[NATIVE_CREDENTIALS_FLAG] = 'true';
 
-    expect(nativeCredentialEnvArgs()).toEqual([
-      '-e',
-      'CLAUDE_CODE_OAUTH_TOKEN=oauth-tok-xyz',
-      '-e',
-      'ANTHROPIC_BASE_URL=https://gw.example/v1',
-    ]);
+    expect(nativeCredentialEnvArgs()).toEqual(['-e', 'CLAUDE_CODE_OAUTH_TOKEN', '-e', 'ANTHROPIC_BASE_URL']);
+    expect(nativeCredentialEnv()).toEqual({
+      CLAUDE_CODE_OAUTH_TOKEN: 'oauth-tok-xyz',
+      ANTHROPIC_BASE_URL: 'https://gw.example/v1',
+    });
   });
 
   it('throws when enabled but no credential is present in .env', () => {
@@ -83,5 +95,6 @@ describe('native-credential-proxy', () => {
     process.env[NATIVE_CREDENTIALS_FLAG] = 'true';
 
     expect(() => nativeCredentialEnvArgs()).toThrow(/no Anthropic credential/);
+    expect(() => nativeCredentialEnv()).toThrow(/no Anthropic credential/);
   });
 });
