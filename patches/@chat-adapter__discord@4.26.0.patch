@@ -1,0 +1,52 @@
+diff --git a/dist/index.js b/dist/index.js
+index 8b490cf67e4d4dcec82404a27ef364f440c617b6..45342db7e79ea3862c2872f6b9c83600a05dc83c 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -798,22 +798,7 @@ var DiscordAdapter = class _DiscordAdapter {
+       (roleId) => this.mentionRoleIds.includes(roleId)
+     );
+     const isMentioned = isUserMentioned || isRoleMentioned;
+-    if (!discordThreadId && isMentioned) {
+-      try {
+-        const newThread = await this.createDiscordThread(channelId, data.id);
+-        discordThreadId = newThread.id;
+-        this.logger.debug("Created Discord thread for forwarded mention", {
+-          channelId,
+-          messageId: data.id,
+-          threadId: newThread.id
+-        });
+-      } catch (error) {
+-        this.logger.error("Failed to create Discord thread for mention", {
+-          error: String(error),
+-          messageId: data.id
+-        });
+-      }
+-    }
++    // NANOCLAW-PATCH: do not auto-create a Discord thread on mention. Reply directly in the parent channel instead.
+     const threadId = this.encodeThreadId({
+       guildId,
+       channelId: parentChannelId,
+@@ -1789,22 +1774,7 @@ var DiscordAdapter = class _DiscordAdapter {
+       discordThreadId = channelId;
+       parentChannelId = message.channel.parentId;
+     }
+-    if (!discordThreadId && isMentioned) {
+-      try {
+-        const newThread = await this.createDiscordThread(channelId, message.id);
+-        discordThreadId = newThread.id;
+-        this.logger.debug("Created Discord thread for incoming mention", {
+-          channelId,
+-          messageId: message.id,
+-          threadId: newThread.id
+-        });
+-      } catch (error) {
+-        this.logger.error("Failed to create Discord thread for mention", {
+-          error: String(error),
+-          messageId: message.id
+-        });
+-      }
+-    }
++    // NANOCLAW-PATCH: do not auto-create a Discord thread on mention. Reply directly in the parent channel instead.
+     const threadId = this.encodeThreadId({
+       guildId,
+       channelId: parentChannelId,
