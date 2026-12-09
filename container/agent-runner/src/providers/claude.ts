@@ -6,6 +6,7 @@ import { query as sdkQuery, type HookCallback, type PreCompactHookInput } from '
 
 import { clearContainerToolInFlight, setContainerToolInFlight } from '../db/connection.js';
 import { registerProvider } from './provider-registry.js';
+import { appendUsageRecord, buildUsageRecord, usageLogPath } from './usage-log.js';
 import type { AgentProvider, AgentQuery, McpServerConfig, ProviderEvent, ProviderOptions, QueryInput } from './types.js';
 
 function log(msg: string): void {
@@ -440,6 +441,13 @@ export class ClaudeProvider implements AgentProvider {
         if (message.type === 'system' && message.subtype === 'init') {
           yield { type: 'init', continuation: message.session_id };
         } else if (message.type === 'result') {
+          const record = buildUsageRecord(message);
+          log(
+            `Usage subtype=${record.subtype ?? '?'} turns=${record.num_turns ?? '?'} cost_usd=${record.total_cost_usd ?? '?'} ` +
+              `in=${record.input_tokens} cache_write=${record.cache_creation_input_tokens} ` +
+              `cache_read=${record.cache_read_input_tokens} out=${record.output_tokens}`,
+          );
+          if (!appendUsageRecord(record)) log(`Failed to append usage record to ${usageLogPath()}`);
           const text = 'result' in message ? (message as { result?: string }).result ?? null : null;
           yield { type: 'result', text };
         } else if (message.type === 'system' && (message as { subtype?: string }).subtype === 'api_retry') {
